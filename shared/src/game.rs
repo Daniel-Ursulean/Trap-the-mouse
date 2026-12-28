@@ -3,8 +3,6 @@ use serde::{Deserialize, Serialize};
 
 pub const BOARD_SIZE: usize = 11;
 
-// Pointy-top hex grid using "odd-r" offset coordinates
-// (odd rows are shifted half a hex to the right)
 const EVEN_ROW_DIRS: [(isize, isize); 6] = [
     (-1, -1), (-1, 0),
     (0, -1),           (0, 1),
@@ -165,9 +163,6 @@ impl GameState {
         Ok(())
     }
 
-    /// Runs BFS from the mouse to any border hex over empty cells.
-    /// Returns the first adjacent step on a shortest escape path,
-    /// or `None` if the mouse can no longer reach the edge.
     pub fn shortest_escape_step(&self) -> Option<Pos> {
         if Self::is_border(self.mouse) {
             return None;
@@ -205,7 +200,7 @@ impl GameState {
     }
 }
 
-/* 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,4 +249,3 @@ mod tests {
         assert_eq!(game.status, GameStatus::Winner(Role::Mouse));
     }
 }
-*/
