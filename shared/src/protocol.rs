@@ -13,18 +13,20 @@ pub enum GameMode {
 pub enum ClientMsg {
     CreateRoom { mode: GameMode },
     JoinRoom { room_id: String },
+    ListRooms, // <-- add
     PlaceWall { pos: Pos },
     MoveMouse { pos: Pos },
     LeaveRoom,
 }
 
-/// Messages sent from the server to a client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ServerMsg {
     RoomCreated { room_id: String },
+    RoomList { rooms: Vec<String> }, // <-- add
     GameStarted { role: Role, state: GameState },
     StateUpdated { state: GameState },
     GameOver { winner: Role, state: GameState },
     OpponentDisconnected,
     Error { message: String },
 }
+

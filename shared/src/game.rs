@@ -87,7 +87,7 @@ impl GameState {
     }
 
     pub fn neighbors(pos: Pos) -> Vec<Pos> {
-        let dirs = if pos.row % 2 == 0 {
+        let dirs = if pos.row.is_multiple_of(2) {
             EVEN_ROW_DIRS
         } else {
             ODD_ROW_DIRS

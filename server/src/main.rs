@@ -327,6 +327,19 @@ async fn handle_message(
         ClientMsg::LeaveRoom => {
             leave_room_locked(&mut rooms, session);
         }
+        ClientMsg::ListRooms => {
+            let mut open_rooms: Vec<String> = rooms
+                .iter()
+                .filter(|(_, room)| {
+                    room.mode == GameMode::VsPlayer
+                        && room.trapper.is_some()
+                        && room.mouse.is_none()
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            open_rooms.sort();
+            let _ = tx.send(ServerMsg::RoomList { rooms: open_rooms });
+        }
     }
 }
 

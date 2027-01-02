@@ -13,6 +13,10 @@ const SQRT_3: f32 = 1.732_050_8;
 enum Screen {
     Connect,
     Lobby,
+    JoinRoom {
+        rooms: Vec<String>,
+        loading: bool,
+    },
     Waiting {
         room_id: String,
     },
@@ -50,6 +54,18 @@ impl Default for TrapMouseApp {
 }
 
 impl TrapMouseApp {
+    fn new(server_url: String, ctx: egui::Context) -> Self {
+        let net = NetworkClient::connect(server_url.clone(), ctx);
+        Self {
+            server_url,
+            room_code_input: String::new(),
+            connecting: true,
+            status_message: None,
+            net: Some(net),
+            screen: Screen::Connect,
+        }
+    }
+
     fn poll_network(&mut self) {
         let mut events = Vec::new();
         if let Some(net) = &self.net {
@@ -112,6 +128,16 @@ impl TrapMouseApp {
             ServerMsg::Error { message } => {
                 self.status_message = Some(message);
             }
+            ServerMsg::RoomList { rooms } => {
+                if let Screen::JoinRoom {
+                    rooms: current,
+                    loading,
+                } = &mut self.screen
+                {
+                    *current = rooms;
+                    *loading = false;
+                }
+            }
         }
     }
 
@@ -139,6 +165,7 @@ impl eframe::App for TrapMouseApp {
         let mut disconnect_clicked = false;
         let mut outgoing: Option<ClientMsg> = None;
         let mut next_screen: Option<Screen> = None;
+        let mut refresh_rooms = false;
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
@@ -159,70 +186,168 @@ impl eframe::App for TrapMouseApp {
             match &self.screen {
                 Screen::Connect => {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(40.0);
-                        ui.label("Server WebSocket URL:");
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.server_url).desired_width(260.0),
-                        );
-                        ui.add_space(12.0);
-
-                        let label = if self.connecting {
-                            "Connecting..."
+                        ui.add_space(50.0);
+                        if self.connecting {
+                            ui.label(format!("Connecting to {}...", self.server_url));
                         } else {
-                            "Connect"
-                        };
-                        if ui
-                            .add_enabled(!self.connecting, egui::Button::new(label))
-                            .clicked()
-                        {
-                            connect_clicked = true;
+                            ui.label("Server WebSocket URL:");
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.server_url).desired_width(260.0),
+                            );
+                            ui.add_space(12.0);
+                            if ui.button("Retry").clicked() {
+                                connect_clicked = true;
+                            }
                         }
                     });
                 }
 
                 Screen::Lobby => {
+                    let button_size = egui::vec2(200.0, 34.0);
                     ui.vertical_centered(|ui| {
-                        ui.add_space(32.0);
+                        ui.add_space(40.0);
 
-                        if ui.button("Play vs Computer").clicked() {
+                        if ui
+                            .add_sized(button_size, egui::Button::new("Play vs computer"))
+                            .clicked()
+                        {
                             outgoing = Some(ClientMsg::CreateRoom {
                                 mode: GameMode::VsComputer,
                             });
                         }
+                        ui.add_space(10.0);
 
-                        ui.add_space(12.0);
-
-                        if ui.button("Create PvP Room").clicked() {
+                        if ui
+                            .add_sized(button_size, egui::Button::new("Create PvP room"))
+                            .clicked()
+                        {
                             outgoing = Some(ClientMsg::CreateRoom {
                                 mode: GameMode::VsPlayer,
                             });
                         }
+                        ui.add_space(10.0);
 
-                        ui.add_space(24.0);
-                        ui.separator();
-                        ui.add_space(16.0);
+                        if ui
+                            .add_sized(button_size, egui::Button::new("Join a room"))
+                            .clicked()
+                        {
+                            outgoing = Some(ClientMsg::ListRooms);
+                            next_screen = Some(Screen::JoinRoom {
+                                rooms: Vec::new(),
+                                loading: true,
+                            });
+                        }
+                        ui.add_space(10.0);
 
-                        ui.label("Or join an existing room by code:");
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(180.0);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.room_code_input)
-                                    .desired_width(100.0),
-                            );
-                            if ui.button("Join Room").clicked() {
-                                let code = self.room_code_input.trim().to_uppercase();
-                                if !code.is_empty() {
-                                    outgoing = Some(ClientMsg::JoinRoom { room_id: code });
-                                }
-                            }
-                        });
-
-                        ui.add_space(32.0);
-                        if ui.button("Disconnect").clicked() {
+                        if ui
+                            .add_sized(button_size, egui::Button::new("Disconnect"))
+                            .clicked()
+                        {
                             disconnect_clicked = true;
                         }
+                    });
+                }
+
+                Screen::JoinRoom { rooms, loading } => {
+                    let panel_w = 320.0_f32.min(ui.available_width() - 24.0).max(200.0);
+                    let left_pad = ((ui.available_width() - panel_w) * 0.5).max(0.0);
+                    let input_w = (panel_w - 88.0).max(80.0);
+                    let card_w = (panel_w - 24.0).max(160.0);
+                    let input_h = ui.spacing().interact_size.y;
+
+                    ui.horizontal(|ui| {
+                        ui.add_space(left_pad);
+                        ui.vertical(|ui| {
+                            ui.set_min_width(panel_w);
+                            ui.set_max_width(panel_w);
+
+                            // Join by code
+                            ui.label(egui::RichText::new("Join by room code").strong());
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.room_code_input)
+                                        .hint_text("e.g. K7M2")
+                                        .desired_width(input_w),
+                                );
+                                if ui
+                                    .add_sized([76.0, input_h], egui::Button::new("Join"))
+                                    .clicked()
+                                {
+                                    let code = self.room_code_input.trim().to_uppercase();
+                                    if !code.is_empty() {
+                                        outgoing = Some(ClientMsg::JoinRoom { room_id: code });
+                                    }
+                                }
+                            });
+
+                            ui.add_space(20.0);
+                            ui.separator();
+                            ui.add_space(12.0);
+
+                            // Available rooms list
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Available rooms").strong());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Refresh").clicked() {
+                                            refresh_rooms = true;
+                                            outgoing = Some(ClientMsg::ListRooms);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(8.0);
+
+                            if *loading {
+                                ui.label("Loading rooms...");
+                            } else if rooms.is_empty() {
+                                ui.label("No open rooms right now.");
+                            } else {
+                                egui::ScrollArea::vertical()
+                                    .max_height(260.0)
+                                    .show(ui, |ui| {
+                                        for room_id in rooms {
+                                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                                ui.set_width(card_w);
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(room_id.as_str())
+                                                            .size(16.0)
+                                                            .strong(),
+                                                    );
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(
+                                                            egui::Align::Center,
+                                                        ),
+                                                        |ui| {
+                                                            if ui.button("Join").clicked() {
+                                                                outgoing =
+                                                                    Some(ClientMsg::JoinRoom {
+                                                                        room_id: room_id.clone(),
+                                                                    });
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                            });
+                                            ui.add_space(6.0);
+                                        }
+                                    });
+                            }
+
+                            ui.add_space(20.0);
+                            ui.vertical_centered(|ui| {
+                                if ui
+                                    .add_sized([140.0, 30.0], egui::Button::new("Back"))
+                                    .clicked()
+                                {
+                                    next_screen = Some(Screen::Lobby);
+                                }
+                            });
+                        });
                     });
                 }
 
@@ -315,6 +440,12 @@ impl eframe::App for TrapMouseApp {
         if let Some(screen) = next_screen {
             self.status_message = None;
             self.screen = screen;
+        }
+        if refresh_rooms {
+            if let Screen::JoinRoom { loading, .. } = &mut self.screen {
+                *loading = true;
+            }
+            self.status_message = None;
         }
         if disconnect_clicked {
             self.disconnect();
@@ -468,6 +599,10 @@ fn pos_at_point(origin: egui::Pos2, point: egui::Pos2, radius: f32) -> Option<Po
 }
 
 fn main() -> eframe::Result {
+    let server_url = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "ws://127.0.0.1:3000/ws".into());
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([620.0, 680.0])
@@ -478,6 +613,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Trap The Mouse",
         options,
-        Box::new(|_cc| Ok(Box::new(TrapMouseApp::default()))),
+        Box::new(move |cc| Ok(Box::new(TrapMouseApp::new(server_url, cc.egui_ctx.clone())))),
     )
 }

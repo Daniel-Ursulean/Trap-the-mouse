@@ -73,7 +73,7 @@ fn run_connection(
     let _ = event_tx.send(NetEvent::Connected);
     ctx.request_repaint();
 
-    let mut disconnect_reason = "Disconnected from server".to_string();
+    let disconnect_reason;
 
     loop {
         // 1. Send any queued commands from the UI thread
